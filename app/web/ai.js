@@ -149,7 +149,7 @@
 
   // ---------- the calls (same requests as the PC's main.js) ----------
   var running = {}, deltaFn = null, phaseFn = null, modelMax = {};
-  var EFFORT = /^claude-(fable|opus|sonnet)-5/;
+  var EFFORT = /^claude-(fable|opus|sonnet|haiku)-5/;
   function extractJSON(text) {
     var t = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
     try { return JSON.parse(t); } catch (e) {}
@@ -192,7 +192,7 @@
   function ch(key) { return { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' }; }
   function claudeJson(id, prompt, opts) {
     var no = refuse('claude'); if (no) return Promise.resolve({ error: no });
-    var key = keys.claude, c = cfg(), model = c.model || 'claude-sonnet-5-5', ctl = new AbortController(); running[id] = ctl;
+    var key = keys.claude, c = cfg(), model = (opts && opts.purpose === 'world') ? (c.worldModel || (window.SC_AIMODELS && window.SC_AIMODELS.DEFAULT_WORLD) || 'claude-haiku-5-5') : (c.model || 'claude-sonnet-5-5'), ctl = new AbortController(); running[id] = ctl;
     var text = '', lastSent = 0, stopR = '', err = null;
     return Promise.resolve((opts && opts.maxTokens) || maxTokensFor(key, model)).then(function (mt) {
       var body = { model: model, max_tokens: mt, stream: true, system: 'You write for a sitcom writing app. Reply with exactly one valid JSON object and nothing else — no markdown fences, no commentary.', messages: [{ role: 'user', content: String(prompt) }] };

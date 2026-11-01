@@ -91,11 +91,17 @@
     if (tag === 'script') return null;
     if (tag === 'sc-for') {
       var lf = compileValue(node.getAttribute('list') || ''), as = node.getAttribute('as') || 'item';
+      // optional key="{{item.id}}": items are matched by it (not by position) when the list changes, so an item added
+      // above keeps every other one in its own place on screen — and a line being typed in keeps its cursor
+      var kf = node.getAttribute('key') ? compileValue(node.getAttribute('key')) : null;
       var body = compileChildren(templateKids(node), ctx);
       return function (scope) {
         var arr = lf(scope); if (!arr || !arr.length) return null;
         var out = [];
-        for (var i = 0; i < arr.length; i++) { var sc = Object.create(scope); sc[as] = arr[i]; var kids = body(sc); for (var j = 0; j < kids.length; j++) out.push(kids[j]); }
+        for (var i = 0; i < arr.length; i++) {
+          var sc = Object.create(scope); sc[as] = arr[i]; var kids = body(sc), kv = kf ? kf(sc) : null;
+          for (var j = 0; j < kids.length; j++) { var kid = kids[j]; if (kv != null && kid && typeof kid === 'object' && kid.key == null) kid.key = 'k' + kv + ':' + j; out.push(kid); }
+        }
         return out;
       };
     }

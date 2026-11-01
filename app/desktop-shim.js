@@ -15,7 +15,7 @@
           if (typeof opts.onText === 'function') listeners[id] = function (text) { try { opts.onText({ text: text }); } catch (e) {} };
           if (typeof opts.onPhase === 'function') phases[id] = function (ph) { try { opts.onPhase(ph); } catch (e) {} };
           if (opts.signal) { if (opts.signal.aborted) D.claude.abort(id); else opts.signal.addEventListener('abort', function () { D.claude.abort(id); }, { once: true }); }
-          return D.claude.json(id, prompt, { maxTokens: opts.maxTokens }).then(function (r) {
+          return D.claude.json(id, prompt, { maxTokens: opts.maxTokens, purpose: opts.purpose === 'world' ? 'world' : '', model: opts.model || '', effort: opts.effort || '', system: opts.system || '', schema: opts.schema || null }).then(function (r) {
             delete listeners[id]; delete phases[id];
             if (r && r.ok) return r.json;
             var err = new Error((r && r.error && r.error.message) || 'Claude request failed');

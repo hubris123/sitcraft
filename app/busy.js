@@ -6,7 +6,7 @@
 (function (root) {
   'use strict';
   var SHOW_AFTER = 250;                         // quick calls never flash a spinner
-  var SKIP = /^(on[A-Z]|abort$|status$|getItem$|setItem$|removeItem$|paths$)/;
+  var SKIP = /^(on[A-Z]|abort$|status$|getItem$|setItem$|removeItem$|paths$|here$|typed$|presenceNow$)/;
 
   function install(api, win) {
     win = win || (typeof window !== 'undefined' ? window : null);
