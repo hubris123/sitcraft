@@ -37,12 +37,15 @@ const OLD_FILES = { 'Sitcom Garage Control.json': 'SitCraft Control.json', 'Sitc
 const PARTS_FOLDER = 'Live data';
 const RESCUE_FOLDER = 'Rescued edits';
 const PIECES_FOLDER = 'Pieces';
-const QUIET_MS = 8000;        // upload this long after the last change…
+const QUIET_MS = 4000;        // upload this long after the last change…
 const MAX_WAIT_MS = 30000;    // …but never wait longer than this while changes keep coming
 const CHECK_MS = 10000;       // how often every device peeks at the control file
 const BEAT_MS = 20000;        // the primary refreshes its "still here" time this often
 const AWAY_MS = 45000;        // a primary not seen for this long is treated as switched off or asleep
 const WHOLE_MAX = 16000;      // a section smaller than this travels as one piece; bigger ones are split per show / episode / item
+const IDLE_MS = 12000;        // nobody has touched the computer in charge for this long → it peeks every FAST_MS (someone may be moving to another one)
+const FAST_MS = 2500;
+const BUSY_MS = 6000;         // someone used the computer in charge this recently → a request to take over is turned down (a bumped mouse elsewhere)
 const HISTORY_MAX = 40;
 const SEP = '\u0001';
 
@@ -120,6 +123,10 @@ async function pool(items, n, fn) {
 function createSync(o) {
   const drive = o.drive, local = o.local, settings = o.settings, me = o.device, now = o.now || (() => Date.now());
   const emit = o.emit || (() => {});
+  // How long since someone used this computer (mouse / keyboard, anywhere on it). Not given (the iPad, tests) → never fast, never busy.
+  const idleMs = typeof o.idleMs === 'function' ? o.idleMs : null;
+  const busy = () => { if (!idleMs) return false; try { return idleMs() < BUSY_MS; } catch (e) { return false; } };
+  const idle = () => { if (!idleMs) return false; try { return idleMs() >= IDLE_MS; } catch (e) { return false; } };
   // (wrapped so browsers don't complain about calling setTimeout as a method)
   const T = o.timers || { set: (f, ms) => setTimeout(f, ms), clear: (h) => clearTimeout(h), every: (f, ms) => setInterval(f, ms), stop: (h) => clearInterval(h) };
   const st = Object.assign({ syncOn: false, syncPrimary: false, syncVersion: 0, syncHash: '', syncDirtySince: 0, syncLastUpload: 0, syncNotice: null }, settings.get());
@@ -207,8 +214,15 @@ function createSync(o) {
     try { return JSON.parse(K.text(buf)); } catch (e) { return null; }
   }
   async function readControl() { const c = await readJSONFile(CONTROL); if (c) s.control = c; return c; }
+  function touchDev(c) {
+    const iso = new Date(now()).toISOString();
+    c.devices = Object.assign({}, c.devices || {});
+    c.devices[me.id] = { id: me.id, name: me.name, kind: me.kind, seenAt: iso };
+    if (isMe(c.primary)) c.primary = devOf(me);
+  }
   async function writeControl(c) {
     c.format = 'sitcraft/control'; c.v = 2;
+    touchDev(c);
     c.history = (c.history || []).slice(-HISTORY_MAX);
     await put(CONTROL, K.bytes(JSON.stringify(c, null, 1)), 'application/json');
     s.control = c;
@@ -272,7 +286,7 @@ function createSync(o) {
   function unsyncedLabel() {
     const a = clock(st.syncDirtySince || now()), b = clock(now());
     const d = new Date(now());
-    return 'Unsynced ' + kindName(me.kind) + ' edits · ' + (a.slice(-2) === b.slice(-2) ? a.slice(0, -3) : a) + '–' + b + ' · ' + d.toLocaleString('en-US', { month: 'short' }) + ' ' + d.getDate() + ' ' + d.getFullYear();
+    return 'Unsynced ' + (me.kind === 'ipad' ? 'iPad' : me.name) + ' edits · ' + (a.slice(-2) === b.slice(-2) ? a.slice(0, -3) : a) + '–' + b + ' · ' + d.toLocaleString('en-US', { month: 'short' }) + ' ' + d.getDate() + ' ' + d.getFullYear();
   }
   const hasUnsynced = () => { const l = localLive(); return !!(l && liveHash(l) !== st.syncHash); };
 
@@ -284,6 +298,16 @@ function createSync(o) {
     const text = await downloadLive(c.version);
     save({ syncVersion: c.version || 0 });
     if (rescued) await register(rescued);
+    // This device had stepped away (closed, asleep, the iPad put away) with everything sent, and the other one simply moved
+    // over: that's a normal handoff, not "took control"
+    const h = (c.history || []).slice(-1)[0];
+    if (!rescued && h && h.type === 'handoff' && h.from && isMe(h.from)) {
+      notice({ type: 'handedOff', to: devOf(c.primary) });
+      if (text != null) replaceLocal(text, 'taken', { by: devOf(c.primary), at: c.takenAt });
+      emit('handedOff', { to: devOf(c.primary) });
+      status(true);
+      return;
+    }
     notice({ type: 'taken', by: devOf(c.primary), takenAt: c.takenAt || null, rescued: rescued ? rescued.label : null });
     if (text != null) replaceLocal(text, 'taken', { by: devOf(c.primary), at: c.takenAt, rescued });
     emit('taken', { by: devOf(c.primary), at: c.takenAt, rescued });
@@ -385,7 +409,10 @@ function createSync(o) {
         if (st.syncPrimary) await uploadNow();          // the control file was removed: put it back
       } else if (st.syncPrimary) {
         if (!isMe(c.primary)) await overruled(c);
-        else if (c.request && !isMe(c.request)) await handOver(c);
+        else if (c.request && !isMe(c.request)) {
+          if (busy()) { c.declined = Object.assign(devOf(c.request), { at: new Date(now()).toISOString() }); c.request = null; await writeControl(c); s.lastBeat = now(); }
+          else await handOver(c);
+        }
         else if (st.syncDirtySince && now() - st.syncDirtySince >= MAX_WAIT_MS) await uploadNow();
         else if (now() - s.lastBeat >= BEAT_MS || c.closed) { c.seenAt = new Date(now()).toISOString(); c.closed = false; await writeControl(c); s.lastBeat = now(); }
       } else if (isMe(c.primary)) {
@@ -420,8 +447,13 @@ function createSync(o) {
     notice(Object.assign({ type: 'primary', how: type, got: s.lastGot || null }, extra || {}));
     save({ syncPrimary: true, syncVersion: c.version || 0, syncDirtySince: 0 });
     s.lastBeat = now();
-    if (text != null) replaceLocal(text, 'primary', { type });
-    emit('primary', Object.assign({ type }, extra || {}));
+    // Following along kept this computer up to date already: nothing new came down → no need to reload the window (moving
+    // to another computer is then just a change of who's in charge)
+    let same = false;
+    try { const l = localLive(); same = !!(text && l && s.lastGot && s.lastGot.parts === 0 && Object.keys(l.parts).length === Object.keys(text.parts).length); } catch (e) {}
+    if (same) save({ syncHash: liveHash(text), syncDirtySince: 0, syncBase: baseOf(liveText(text)) });
+    else if (text != null) replaceLocal(text, 'primary', { type });
+    emit('primary', Object.assign({ type, same }, extra || {}));
     status(true);
   }
 
@@ -439,7 +471,7 @@ function createSync(o) {
       } else {
         const text = await downloadLive(c.version);
         const mine = localLive();
-        const rescued = (mine && text != null && liveHash(mine) !== liveHash(text)) ? await rescue('This ' + kindName(me.kind) + '’s copy before sync · ' + clock(now()) + ' · ' + new Date(now()).toDateString().slice(4)) : null;
+        const rescued = (mine && text != null && liveHash(mine) !== liveHash(text)) ? await rescue((me.kind === 'ipad' ? 'This iPad' : me.name) + '’s copy before sync · ' + clock(now()) + ' · ' + new Date(now()).toDateString().slice(4)) : null;
         save({ syncPrimary: false, syncVersion: c.version || 0 });
         if (rescued) await register(rescued);
         if (text != null) replaceLocal(text, 'joined', { rescued, primary: devOf(c.primary) });
@@ -478,7 +510,7 @@ function createSync(o) {
       }
       const seen = c.seenAt ? Date.parse(c.seenAt) : 0;
       if (now() - seen < AWAY_MS) {
-        c.request = Object.assign(devOf(me), { at: new Date(now()).toISOString() });
+        c.request = Object.assign(devOf(me), { at: new Date(now()).toISOString() }); c.declined = null;
         await writeControl(c);
         emit('asking', { other }); emit('progress', { step: 'asking', other });
         const until = now() + waitMs;
@@ -486,6 +518,7 @@ function createSync(o) {
           await new Promise(r => T.set(r, step));
           c = await readControl();
           if (c && isMe(c.primary)) { await becomePrimary(c, 'handoff', { from: other }); ok(); return { ok: true, type: 'handoff', from: other }; }
+          if (c && c.declined && isMe(c.declined)) { ok(); return { ok: false, busy: true, other }; }   // someone is using it right now
         }
         c = await readControl() || c;
         if (isMe(c.primary)) { await becomePrimary(c, 'handoff', { from: other }); ok(); return { ok: true, type: 'handoff', from: other }; }
@@ -554,12 +587,35 @@ function createSync(o) {
   });
 
   // Windows is about to sleep or lock: upload right away
-  const sleeping = () => flush();
+  // Windows is about to sleep or lock: upload right away, then tell the others this computer stepped away (like closing), so
+  // another one can take over at once. Waking up puts it back (tick: closed → seen again) unless someone took over meanwhile.
+  const sleeping = () => flush().then((r) => run(async () => {
+    if (!st.syncOn || !st.syncPrimary || !(r && r.ok)) return r;
+    try { const c = await readControl(); if (c && isMe(c.primary) && c.clean !== false) { c.closed = true; c.seenAt = new Date(now()).toISOString(); await writeControl(c); } ok(); } catch (e) {}
+    return r;
+  }));
   // Waking up / back online: check Drive, then upload anything written meanwhile (e.g. with no internet) straight away
   const woke = () => tick().then(() => { if (st.syncOn && st.syncPrimary && st.syncDirtySince) return flush(); });
 
-  function start() { stop(); s.check = T.every(() => tick(), CHECK_MS); }
-  function stop() { if (s.check) T.stop(s.check); s.check = null; T.clear(s.quiet); s.quiet = null; }
+  // Peek at the control file every CHECK_MS; the computer in charge peeks every FAST_MS once nobody has used it for a while,
+  // so moving to another computer takes a couple of seconds.
+  const nextCheck = () => (st.syncPrimary && idle()) ? FAST_MS : CHECK_MS;
+  function start() {
+    stop();
+    if (!idleMs) { s.check = T.every(() => tick(), CHECK_MS); return; }
+    const loop = () => { s.loop = T.set(() => { if (!s.looping) return; tick().then(loop, loop); }, nextCheck()); };
+    s.looping = true; loop();
+  }
+  function stop() { if (s.check) T.stop(s.check); s.check = null; s.looping = false; T.clear(s.loop); s.loop = null; T.clear(s.quiet); s.quiet = null; }
+  // This computer's name (App settings → Sync & iPad → Your computers); the others see it the next time it writes
+  const rename = (name) => run(async () => {
+    me.name = String(name || '').trim().slice(0, 40) || me.name;
+    if (!st.syncOn) { status(true); return { ok: true, name: me.name }; }
+    try { const c = await readControl(); if (c) await writeControl(c); ok(); } catch (e) { fail(e); }
+    status(true); return { ok: true, name: me.name };
+  });
+  // "Move to whichever computer I'm using" (the window does the moving; this just remembers the choice)
+  const setAuto = (on) => { save({ syncAuto: !!on }); status(true); return { ok: true }; };
 
   let lastJson = '';
   function status(force) {
@@ -574,6 +630,8 @@ function createSync(o) {
       live: c && c.live ? c.live : null, lastSent: s.lastSent, lastGot: s.lastGot || null,
       history: c ? (c.history || []).slice(-12).reverse() : [],
       notice: st.syncNotice || null, rescued: c && c.rescued ? c.rescued.slice() : [], handled: c && c.handled ? c.handled.slice().reverse() : [],
+      auto: st.syncAuto !== false,
+      devices: c && c.devices ? Object.keys(c.devices).map(k => c.devices[k]).concat(c.devices[me.id] ? [] : [Object.assign(devOf(me), { seenAt: null })]).map(d => isMe(d) ? Object.assign({}, d, { name: me.name, me: true }) : d) : [Object.assign(devOf(me), { me: true })],
       paired: c && c.paired ? c.paired : null, pairing: c && c.pairing ? { expires: c.pairing.expires, at: c.pairing.at } : null,
       // AI on the iPad: on/off, a fingerprint of the PC's keys (never the keys), the PC's model choices, who has the current keys
       ai: c && c.ai ? { on: !!c.ai.on, fp: c.ai.fp || '', cfg: c.ai.cfg || null, hints: c.ai.hints || null, got: c.ai.got || null, handoff: c.ai.handoff ? { name: c.ai.handoff.name, expires: c.ai.handoff.expires, kh: c.ai.handoff.kh, at: c.ai.handoff.at } : null } : null
@@ -588,9 +646,9 @@ function createSync(o) {
   // Content pieces a show version (Versions & backup) uses go up to Drive › Pieces before its list does — sync on or off
   const sharePieces = (hs) => run(async () => { try { const n = await upPieces((hs || []).map(String)); return { ok: true, sent: n }; } catch (e) { return { ok: false, code: (e && e.code) || 'drive_error', error: String((e && e.message) || e) }; } });
   const fetchPiece = (h) => run(async () => { try { const got = await getPiece(h); return { ok: got, text: got ? local.pieces.get(h) : null }; } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
-  return { status, fetchPiece, sharePieces, enable, disable, localChanged, sleeping, woke, rescuedData, rescuedDone, dismiss, peek, updateControl, sha: (x) => sha(x), blocksWrites, windowLoaded, tick, flush, makePrimary, forceTakeover, closing, stop };
+  return { status, fetchPiece, sharePieces, enable, disable, localChanged, sleeping, woke, rename, setAuto, rescuedData, rescuedDone, dismiss, peek, updateControl, sha: (x) => sha(x), blocksWrites, windowLoaded, tick, flush, makePrimary, forceTakeover, closing, stop };
 }
 
-const SYNC_API = { OLD_FILES, createSync, configure, slim, split, join, refsIn, CONTROL, INDEX, PARTS_FOLDER, RESCUE_FOLDER, PIECES_FOLDER, timings: { QUIET_MS, MAX_WAIT_MS, CHECK_MS, BEAT_MS, AWAY_MS, WHOLE_MAX } };
+const SYNC_API = { OLD_FILES, createSync, configure, slim, split, join, refsIn, CONTROL, INDEX, PARTS_FOLDER, RESCUE_FOLDER, PIECES_FOLDER, timings: { QUIET_MS, MAX_WAIT_MS, CHECK_MS, BEAT_MS, AWAY_MS, WHOLE_MAX, IDLE_MS, FAST_MS, BUSY_MS } };
 if (typeof module !== 'undefined' && module.exports) module.exports = SYNC_API;
 else if (typeof window !== 'undefined') window.SitSync = SYNC_API;

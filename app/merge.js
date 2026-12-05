@@ -59,7 +59,7 @@
   // ---------- words ----------
   var COLS = { J: 'Joke', A: 'A plot idea', B: 'B plot idea', C: 'C plot idea', jokes: 'Joke' };
   var KINDS = { char: 'Character', place: 'Location', gag: 'Running gag', premise: 'Premise', rule: 'Rule' };
-  var FIELDS = { text: 'Description', backstory: 'Backstory', look: 'Look', lookChanges: 'Look changes', sheets: 'Character sheet', pics: 'Pictures', name: 'Name',
+  var FIELDS = { text: 'Description', backstory: 'Backstory', look: 'Look', lookChanges: 'Look changes', altered: 'Altered looks', items: 'Items', sheets: 'Character sheet', pics: 'Pictures', name: 'Name',
     dur: 'Length', durSet: 'Length', plot: 'Plot', act: 'Act', chars: 'Characters', location: 'Location', summary: 'Summary', purpose: 'Purpose', notes: 'Notes',
     jokes: 'Jokes', title: 'Title', beat: 'Beat', els: 'Lines', tp: 'Title page', versions: 'Script versions', seasons: 'Seasons and episodes', cfg: 'Show settings',
     rel: 'Relationships', speech: 'Voice', want: 'Want', flaw: 'Flaw', trait: 'Trait', role: 'Role', aka: 'Other names', data: 'Outline' };

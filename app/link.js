@@ -413,6 +413,20 @@
     sc.els = out; sc.lrev = (sc.lrev || 0) + 1;
     return true;
   }
+  // A timeline scene that isn't in the script yet → an empty scene (its heading) in the right place: after the scene before it,
+  // or at the start of its act (the script editor's Outline changes → Add an empty scene / Write it with Claude)
+  function addScene(d, k, id) {
+    var sc = script(d, k), tl = timeline(d, k) || [], ix = tl.findIndex(function (x) { return x.id === id; }); if (!sc || ix < 0) return false;
+    var t = tl[ix], P = parse(sc.els); if (P.blocks.some(function (b) { return b.h.tid === id; })) return true;
+    var loc = String(t.location || t.title || 'New scene').trim().toUpperCase();
+    var h = { id: 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), type: 'heading', text: 'INT. ' + loc + ' - DAY', tid: id, act: parseInt(t.act, 10) || 0, plot: t.plot,
+      lk: { loc: loc, tloc: t.location || '', plot: cleanPlot(t.plot), tplot: t.plot, sum: '' } };
+    var at = -1;
+    for (var j = ix - 1; j >= 0 && at < 0; j--) { var pb = P.blocks.filter(function (b) { return b.h.tid === tl[j].id; })[0]; if (pb && pb.act === (parseInt(t.act, 10) || 0)) at = sc.els.indexOf(pb.h) + pb.els.length; }
+    if (at < 0) { var A = P.acts[parseInt(t.act, 10) || 0]; at = A && A.open ? sc.els.indexOf(A.open) + 1 + (A.lead || []).length : sc.els.length; }
+    sc.els = sc.els.slice(0, at).concat([h, { id: h.id + 'a', type: 'action', text: '' }]).concat(sc.els.slice(at)); sc.lrev = (sc.lrev || 0) + 1;
+    return true;
+  }
   // Link a script that isn't linked (written from another draft) to the structure in use
   function linkScript(d, k) { var sc = script(d, k), sv = inUse(d, k); if (!sc || !sv) return false; sc.from = sv.id; sc.fromN = sv.n; sc.linked = false; pair(d, k); return true; }
 
@@ -570,5 +584,5 @@
     use: use, adopt: adopt, fromStruct: fromStruct, toStruct: toStruct, suggestByCast: suggestByCast, claudePrompt: claudePrompt, readClaude: readClaude,
     COL: COL, LAB: LAB, assignOpen: assignOpen, assignVals: assignVals,
     parseHeading: parseHeading, parse: parse, ensure: ensure, pace: pace, rates: rates, estimate: estimate, applyEstimate: applyEstimate, scriptLinked: scriptLinked, pair: pair, fromScript: fromScript, toScript: toScript,
-    removeFromScript: removeFromScript, scriptInfo: scriptInfo, keepScene: keepScene, replaceScene: replaceScene, linkScript: linkScript };
+    removeFromScript: removeFromScript, scriptInfo: scriptInfo, keepScene: keepScene, replaceScene: replaceScene, linkScript: linkScript, addScene: addScene };
 })(typeof window !== 'undefined' ? window : globalThis);
